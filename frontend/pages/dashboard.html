@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Dashboard — GISUBIZOstore</title>
+  <!-- Link to main stylesheet (../ goes up one folder from pages/) -->
+  <link rel="stylesheet" href="../css/style.css"/>
+  
+  <!-- 
+    DASHBOARD.HTML - User Management Dashboard
+    ===========================================
+    This is the main dashboard for viewing and managing all registered users.
+    
+    INTEGRATION:
+    - Uses auth.js for authentication (requireLogin)
+    - Uses api.js to fetch user data (getAllusers function)
+    - Requires valid JWT token in localStorage
+    - Displays user statistics and searchable user table
+    
+    FLOW:
+    1. Page loads and calls requireLogin() to verify authentication
+    2. If not authenticated, redirects to login.html
+    3. If authenticated, calls api.getAllusers() to fetch all users
+    4. Displays statistics (total users, customers, sellers)
+    5. Renders users in a searchable table
+    6. Allows deleting users via DELETE /api/deleteUser/:id endpoint
+  -->
+  <style>
+    .users-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.875rem;
+    }
+
+    .users-table th {
+      text-align: left;
+      padding: 10px 14px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #718096;
+      border-bottom: 2px solid #e2e8f0;
+    }
+
+    .users-table td {
+      padding: 12px 14px;
+      border-bottom: 1px solid #f0f4f8;
+      color: #2d3748;
+      vertical-align: middle;
+    }
+
+    .users-table tr:last-child td { border-bottom: none; }
+    .users-table tr:hover td { background: #f7fafc; }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 20px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: capitalize;
+    }
+
+    .badge-customer { background: #ebf8ff; color: #2b6cb0; }
+    .badge-seller   { background: #f0fff4; color: #276749; }
+    .badge-admin    { background: #fff5f5; color: #c53030; }
+
+    .avatar {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: #4299e1;
+      color: #fff;
+      font-weight: 800;
+      font-size: 0.85rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .user-info { display: flex; align-items: center; gap: 10px; }
+
+    .stats-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+
+    .stat-card {
+      border-radius: 14px;
+      padding: 22px 24px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      border: 1px solid transparent;
+    }
+
+    .stat-card.blue  { background: #eff6ff; border-color: #bfdbfe; }
+    .stat-card.green { background: #f0fdf4; border-color: #bbf7d0; }
+    .stat-card.purple{ background: #faf5ff; border-color: #e9d5ff; }
+
+    .stat-icon { font-size: 1.8rem; }
+    .stat-label { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #718096; margin-bottom: 4px; }
+    .stat-value { font-size: 2rem; font-weight: 800; color: #0f172a; line-height: 1; }
+
+    @media (max-width: 600px) {
+      .stats-row { grid-template-columns: 1fr; }
+      .users-table th:nth-child(3),
+      .users-table td:nth-child(3),
+      .users-table th:nth-child(4),
+      .users-table td:nth-child(4) { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 
+    NAVIGATION BAR
+    - Shows app logo and navigation links
+    - nav-user-area is populated by updateNavbar() from auth.js
+    - Displays current user info and logout button
+  -->
+  <nav class="navbar">
+    <a class="navbar-logo" href="../pages/index.html">GISUBIZO<span>store</span></a>
+    <div class="navbar-links">
+      <a href="../pages/index.html">Home</a>
+      <a href="dashboard.html" class="active">Users</a>
+    </div>
+    <!-- Dynamically filled with user info by auth.js -->
+    <div id="nav-user-area"></div>
+  </nav>
+
+  <div class="page" style="max-width:1000px;">
+    <div class="page-title">User Dashboard</div>
+    <p class="page-sub">Manage all registered users</p>
+
+    <!-- 
+      STATISTICS CARDS
+      - Shows total users, customers, and sellers count
+      - Values are populated by updateStats() function after users are loaded
+      - Counts are calculated from allUsers array
+    -->
+    <div class="stats-row">
+      <div class="stat-card blue">
+        <div class="stat-icon">👥</div>
+        <div>
+          <div class="stat-label">Total Users</div>
+          <div class="stat-value" id="stat-total">—</div>
+        </div>
+      </div>
+      <div class="stat-card green">
+        <div class="stat-icon">🛒</div>
+        <div>
+          <div class="stat-label">Customers</div>
+          <div class="stat-value" id="stat-customers">—</div>
+        </div>
+      </div>
+      <div class="stat-card purple">
+        <div class="stat-icon">🏪</div>
+        <div>
+          <div class="stat-label">Sellers</div>
+          <div class="stat-value" id="stat-sellers">—</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 
+      USERS TABLE
+      - Displays all users in a searchable table format
+      - Search input filters users by name or email (filterUsers function)
+      - Table body is populated by renderUsers() function
+      - Shows loader while fetching data
+      - Shows error message if API call fails
+      - Shows empty state if no users match search
+    -->
+    <div class="card" style="padding:0;overflow:hidden;">
+      <div style="padding:18px 24px;border-bottom:1px solid #f0f4f8;display:flex;align-items:center;justify-content:space-between;">
+        <div class="card-title" style="margin:0;">All Users</div>
+        <!-- Search input triggers filterUsers() on every keystroke -->
+        <input type="text" id="search-input" placeholder="Search by name or email…"
+          oninput="filterUsers()" style="width:220px;margin:0;"/>
+      </div>
+
+      <!-- Loading spinner shown while fetching users from API -->
+      <div id="loader" class="loader" style="padding:20px 24px;">
+        <span class="spinner"></span> Loading users…
+      </div>
+
+      <!-- Error message shown if API call fails -->
+      <div id="error-msg" style="display:none;padding:20px 24px;color:#c53030;font-size:0.875rem;"></div>
+
+      <div style="overflow-x:auto;">
+        <!-- Table is hidden until users are loaded -->
+        <table class="users-table" id="users-table" style="display:none;">
+          <thead>
+            <tr>
+              <th>User</th>
+              <th>Email</th>
+              <th>Phone</th>
+              <th>Location</th>
+              <th>Type</th>
+              <th>Age</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <!-- Table rows are dynamically generated by renderUsers() -->
+          <tbody id="users-tbody"></tbody>
+        </table>
+      </div>
+
+      <!-- Shown when no users match search criteria -->
+      <div class="empty-state" id="empty-state" style="display:none;">
+        <div>👤</div>
+        No users found.
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notification container for success/error messages -->
+  <div class="toast-wrap" id="toast-wrap"></div>
+
+  <script src="../js/auth.js"></script>
+  <script src="../js/api.js"></script>
+  <script>
+    // Ensure user is logged in before accessing dashboard
+    requireLogin();
+
+    // Store all users data globally for filtering
+    var allUsers = [];
+
+    /**
+     * GET INITIALS
+     * Extracts first letters of name for avatar display
+     * @param {string} name - Full name of user
+     * @returns {string} Initials (e.g., "John Doe" → "JD")
+     */
+    function getInitials(name) {
+      if (!name) return '?';
+      var parts = name.trim().split(' ');
+      return (parts[0][0] + (parts[1] ? parts[1][0] : '')).toUpperCase();
+    }
+
+    /**
+     * GET BADGE CLASS
+     * Returns CSS class for user type badge
+     * @param {string} type - User type (customer/seller/admin)
+     * @returns {string} CSS class name
+     */
+    function getBadgeClass(type) {
+      if (type === 'seller') return 'badge-seller';
+      if (type === 'admin') return 'badge-admin';
+      return 'badge-customer';
+    }
+
+    /**
+     * RENDER USERS
+     * Displays users in table format
+     * @param {Array} users - Array of user objects to display
+     * 
+     * HOW IT WORKS:
+     * 1. Checks if users array is empty
+     * 2. If empty, shows "no users found" message
+     * 3. If not empty, generates HTML table rows for each user
+     * 4. Each row includes avatar, name, email, phone, location, type, age, and delete button
+     */
+    function renderUsers(users) {
+      var tbody = document.getElementById('users-tbody');
+      if (!users.length) {
+        // No users to display - show empty state
+        document.getElementById('users-table').style.display = 'none';
+        document.getElementById('empty-state').style.display = 'block';
+        return;
+      }
+      // Hide empty state and show table
+      document.getElementById('empty-state').style.display = 'none';
+      document.getElementById('users-table').style.display = 'table';
+      
+      // Generate table rows for each user
+      tbody.innerHTML = users.map(function(u) {
+        return '<tr>' +
+          '<td><div class="user-info"><div class="avatar">' + getInitials(u.fullName) + '</div><span>' + (u.fullName || '—') + '</span></div></td>' +
+          '<td>' + (u.email || '—') + '</td>' +
+          '<td>' + (u.phoneNumber || '—') + '</td>' +
+          '<td>' + (u.location || '—') + '</td>' +
+          '<td><span class="badge ' + getBadgeClass(u.type) + '">' + (u.type || 'customer') + '</span></td>' +
+          '<td>' + (u.age || '—') + '</td>' +
+          '<td><button class="btn btn-red btn-sm" onclick="deleteUser(\'' + u._id + '\')">Delete</button></td>' +
+        '</tr>';
+      }).join('');
+    }
+
+    /**
+     * FILTER USERS
+     * Filters users based on search input
+     * Called on every keystroke in search box (oninput event)
+     * 
+     * HOW IT WORKS:
+     * 1. Gets search query from input field
+     * 2. Converts to lowercase for case-insensitive search
+     * 3. Filters allUsers array by name or email
+     * 4. Re-renders table with filtered results
+     */
+    function filterUsers() {
+      var q = document.getElementById('search-input').value.toLowerCase();
+      renderUsers(allUsers.filter(function(u) {
+        return (u.fullName || '').toLowerCase().includes(q) ||
+               (u.email || '').toLowerCase().includes(q);
+      }));
+    }
+
+    /**
+     * DELETE USER
+     * Deletes a user by ID after confirmation
+     * @param {string} id - User ID to delete
+     * 
+     * HOW IT WORKS:
+     * 1. Shows confirmation dialog
+     * 2. If confirmed, calls API to delete user
+     * 3. Removes user from local allUsers array
+     * 4. Re-renders table and updates statistics
+     * 5. Shows success/error toast notification
+     * 
+     * API ENDPOINT: DELETE /api/deleteUser/:id
+     */
+    function deleteUser(id) {
+      if (!confirm('Delete this user?')) return;
+      
+      // Call API to delete user (requires implementation in api.js)
+      api.removeUser(id).then(function() {
+        // Remove from local array
+        allUsers = allUsers.filter(function(u) { return u._id !== id; });
+        // Update UI
+        renderUsers(allUsers);
+        updateStats();
+        showToast('User deleted.', 'success');
+      }).catch(function() {
+        showToast('Failed to delete user.', 'error');
+      });
+    }
+
+    /**
+     * UPDATE STATS
+     * Calculates and displays user statistics
+     * 
+     * HOW IT WORKS:
+     * 1. Counts total users in allUsers array
+     * 2. Counts customers (type === 'customer' or no type)
+     * 3. Counts sellers (type === 'seller')
+     * 4. Updates stat card values in UI
+     */
+    function updateStats() {
+      document.getElementById('stat-total').textContent = allUsers.length;
+      document.getElementById('stat-customers').textContent = allUsers.filter(function(u) { return u.type === 'customer' || !u.type; }).length;
+      document.getElementById('stat-sellers').textContent = allUsers.filter(function(u) { return u.type === 'seller'; }).length;
+    }
+
+    /**
+     * SHOW TOAST
+     * Displays temporary notification message
+     * @param {string} msg - Message to display
+     * @param {string} type - 'success' or 'error'
+     * 
+     * Creates toast element and auto-removes after 3 seconds
+     */
+    function showToast(msg, type) {
+      var wrap = document.getElementById('toast-wrap');
+      var t = document.createElement('div');
+      t.className = 'toast ' + (type || '');
+      t.textContent = msg;
+      wrap.appendChild(t);
+      setTimeout(function() { t.remove(); }, 3000);
+    }
+
+    /**
+     * LOAD USERS ON PAGE LOAD
+     * Fetches all users from API and displays them
+     * 
+     * API ENDPOINT: GET /api/getAllUsers
+     * 
+     * HOW IT WORKS:
+     * 1. Calls api.getAllusers() which requires authentication
+     * 2. Hides loading spinner
+     * 3. Stores users in allUsers array
+     * 4. Updates statistics and renders table
+     * 5. On error, shows error message
+     */
+    api.getAllusers().then(function(data) {
+      // Hide loading spinner
+      document.getElementById('loader').style.display = 'none';
+      
+      // Extract users array from response (handles different response formats)
+      allUsers = Array.isArray(data) ? data : (data.users || data.data || []);
+      
+      // Update UI with user data
+      updateStats();
+      renderUsers(allUsers);
+    }).catch(function() {
+      // Show error message if API call fails
+      document.getElementById('loader').style.display = 'none';
+      document.getElementById('error-msg').textContent = 'Failed to load users. Please try again.';
+      document.getElementById('error-msg').style.display = 'block';
+    });
+  </script>
+</body>
+</html>
